@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Atlas33 — exposure–cancer convergence database</title>
+<style>
+:root{--ink:#17212b;--muted:#5b6b7a;--line:#d9e1e8;--bg:#f7fafc;--accent:#0f6b66;--warm:#b85c38}
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;color:var(--ink);background:var(--bg)}
+header{background:#0f2d33;color:#fff;padding:28px 24px}header h1{margin:0 0 6px;font-size:28px}header p{margin:0;color:#cfe0df;max-width:900px}
+main{max-width:1180px;margin:0 auto;padding:24px}.panel{background:#fff;border:1px solid var(--line);border-radius:10px;padding:18px;margin:16px 0}
+label{font-weight:600;margin-right:6px}select,input[type=search]{padding:8px;border:1px solid var(--line);border-radius:7px;background:#fff;font-size:14px}
+button{padding:9px 14px;border:0;border-radius:7px;background:var(--accent);color:#fff;font-weight:600;cursor:pointer}
+button.secondary{background:#e7efef;color:#0f4b48}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:12px}
+.card{border:1px solid var(--line);border-radius:8px;padding:10px;background:#fbfdfd}.card b{display:block;font-size:12px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.03em}
+.card span{font-size:20px;font-weight:700}.muted{color:var(--muted)}table{border-collapse:collapse;width:100%;font-size:13px}th,td{border-bottom:1px solid var(--line);padding:7px 8px;text-align:left}th{background:#f0f5f5;position:sticky;top:0}
+.scroll{max-height:420px;overflow:auto;border:1px solid var(--line);border-radius:8px}.small{font-size:12px}.tag{display:inline-block;padding:2px 7px;border-radius:999px;background:#e7efef;color:#0f4b48;font-size:12px;margin-left:6px}
+footer{color:var(--muted);font-size:12px;padding:24px;text-align:center}
+</style>
+</head>
+<body>
+<header>
+  <h1>Atlas33</h1>
+  <p>A queryable resource of 30 exposure gene sets across 16 testable TCGA cancer types (480 pairs), with a 300-permutation size/ and expression-matched null, per-pair gene payload, and a nine-pair literature benchmark.</p>
+</header>
+<main>
+  <div class="panel">
+    <label for="exposure">Exposure</label>
+    <select id="exposure"></select>
+    <label for="cancer" style="margin-left:16px">Cancer</label>
+    <select id="cancer"></select>
+    <button id="query" style="margin-left:12px">Query</button>
+    <span id="status" class="muted small" style="margin-left:10px"></span>
+    <div class="grid" id="cards"></div>
+  </div>
+
+  <div class="panel">
+    <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+      <strong>Gene-level payload</strong>
+      <input id="geneSearch" type="search" placeholder="Filter gene symbol…" style="min-width:220px">
+      <label class="small"><input id="degOnly" type="checkbox"> DEG only</label>
+      <button class="secondary" id="download">Download pair TSV</button>
+    </div>
+    <div class="scroll" style="margin-top:10px">
+      <table><thead><tr><th>Gene</th><th>logFC</th><th>adj. P</th><th>DEG</th></tr></thead><tbody id="genes"></tbody></table>
+    </div>
+    <p class="small muted">DEG = adjusted P &lt; 0.01 and |logFC| &gt; 1, matching the frozen Atlas33 analysis.</p>
+  </div>
+
+  <div class="panel">
+    <strong>Nine-pair literature benchmark</strong>
+    <p class="small muted">Ranks are within the 30 exposures tested in each cancer (31 where a new exposure was added). AUC 0.556 (95% CI 0.392–0.689; 2,000 cancer-cluster bootstrap).</p>
+    <div class="scroll"><table><thead><tr><th>Pair</th><th>Rank</th><th>Fold</th><th>Fisher P</th></tr></thead><tbody id="bench"></tbody></table></div>
+  </div>
+
+  <div class="panel small">
+    <strong>Data downloads</strong>
+    <p><a href="data/S11_limmatrend_480.tsv" download>Pair-level atlas (S11)</a> · <a href="data/S12_limmatrend_null_480.tsv" download>Matched null (S12)</a> · <a href="https://doi.org/10.5281/zenodo.24818608" target="_blank" rel="noopener">Gene-level payload (S15, Zenodo)</a> · <a href="data/S16_benchmark_panel.tsv" download>Benchmark (S16)</a></p>
+    <p class="muted">No login. Public data only. Atlas33 is a research resource, not a validated clinical tool.</p>
+  </div>
+</main>
+<footer>Atlas33 · DOI 10.5281/zenodo.24818608 · code and data released for academic use</footer>
+<script>
+const $=s=>document.querySelector(s); let ATLAS=[], GENES={}, CURRENT=null;
+const fmt=(x,n=3)=>x==null||Number.isNaN(x)?'—':Number(x).toFixed(n);
+async function init(){
+  const [a,g,b]=await Promise.all([
+    fetch('data/atlas.json').then(r=>r.json()),
+    fetch('data/genes.json').then(r=>r.json()),
+    fetch('data/benchmark.json').then(r=>r.json())
+  ]);
+  ATLAS=a; GENES=g;
+  const ex=[...new Set(a.map(x=>x.exposure))].sort();
+  const ca=[...new Set(a.map(x=>x.cancer))].sort();
+  $('#exposure').innerHTML=ex.map(x=>`<option>${x}</option>`).join('');
+  $('#cancer').innerHTML=ca.map(x=>`<option>${x}</option>`).join('');
+  $('#exposure').value='Tobacco Smoke'; $('#cancer').value='LUAD';
+  $('#bench').innerHTML=b.map(x=>`<tr><td>${x.pair}</td><td>${x.rank}/${x.n_exposures}</td><td>${fmt(x.fold)}</td><td>${fmt(x.fisher_p,4)}</td></tr>`).join('');
+  $('#query').onclick=query; $('#geneSearch').oninput=renderGenes; $('#degOnly').onchange=renderGenes; $('#download').onclick=download;
+  query();
+}
+function query(){
+  CURRENT=ATLAS.find(x=>x.exposure===$('#exposure').value && x.cancer===$('#cancer').value);
+  if(!CURRENT){$('#cards').innerHTML='<p>No pair found.</p>'; return;}
+  $('#status').textContent=`${CURRENT.cancer} · ${CURRENT.exposure}`;
+  const c=[
+    ['Fold enrichment',fmt(CURRENT.fold_enrichment)],['Empirical P',fmt(CURRENT.empirical_p_atlas,4)],
+    ['FDR',CURRENT.fisher_fdr_global<1e-4?'<1e-4':fmt(CURRENT.fisher_fdr_global,4)],
+    ['Overlap',`${CURRENT.overlap} / ${CURRENT.n_detected_atlas}`],['DEGs',CURRENT.n_DEG],
+    ['Null median',fmt(CURRENT.null_median)],['Null p95',fmt(CURRENT.null_p95_atlas)],['Benzene fold',fmt(CURRENT.benzene_fold)]
+  ];
+  $('#cards').innerHTML=c.map(([k,v])=>`<div class="card"><b>${k}</b><span>${v}</span></div>`).join('');
+  renderGenes();
+}
+function renderGenes(){
+  if(!CURRENT){return;}
+  const key=`${CURRENT.cancer}|${CURRENT.exposure}`; let rows=GENES[key]||[];
+  const q=$('#geneSearch').value.trim().toUpperCase(); if(q) rows=rows.filter(r=>r[0].includes(q));
+  if($('#degOnly').checked) rows=rows.filter(r=>r[3]===1);
+  $('#genes').innerHTML=rows.slice(0,3000).map(r=>`<tr><td>${r[0]}</td><td>${fmt(r[1])}</td><td>${fmt(r[2],4)}</td><td>${r[3]?'yes':''}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">No genes match.</td></tr>';
+}
+function download(){
+  if(!CURRENT) return; const key=`${CURRENT.cancer}|${CURRENT.exposure}`; const rows=GENES[key]||[];
+  const csv='gene,logFC,adj.P.Val,is_DEG\n'+rows.map(r=>`${r[0]},${r[1]},${r[2]},${r[3]}`).join('\n');
+  const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'})); a.download=`Atlas33_${CURRENT.cancer}_${CURRENT.exposure.replace(/[^A-Za-z0-9]+/g,'_')}.csv`; a.click();
+}
+init();
+</script>
+</body>
+</html>
